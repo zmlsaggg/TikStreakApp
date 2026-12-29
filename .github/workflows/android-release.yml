@@ -227,7 +227,6 @@ jobs:
       shell: pwsh
       env:
         VERSION: ${{ steps.get_version.outputs.VERSION }}
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       run: |
         $tag = "v$env:VERSION"
         $existing = git ls-remote --tags origin "refs/tags/$tag"
