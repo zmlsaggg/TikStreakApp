@@ -45,13 +45,13 @@ public partial class LoginPage : ContentPage
         // Use a real mobile UA: TikTok's mobile login flow can hide controls or break
         // redirects when the embedded WebView pretends to be desktop Chrome.
         var loginUa = TikTokWebViewHelper.GetDefaultUserAgent();
-        _sessionService.SetLoginUserAgent(loginUa);
-
-        if (TikTokWebViewHelper.TryConfigureWebView(TikTokWebView, loginUa))
 #elif IOS
         var loginUa = AppConstants.DesktopChromeUserAgent;
+#else
+        var loginUa = AppConstants.DesktopChromeUserAgent;
+#endif
+#if ANDROID || IOS
         _sessionService.SetLoginUserAgent(loginUa);
-
         if (TikTokWebViewHelper.TryConfigureWebView(TikTokWebView, loginUa))
         {
             TikTokWebView.Source = TikTokWebViewHelper.LoginUrl;
