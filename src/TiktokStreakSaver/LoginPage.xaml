@@ -36,6 +36,7 @@
         <Grid x:Name="LoadingOverlay"
               Grid.Row="1"
               IsVisible="True"
+              InputTransparent="True"
               BackgroundColor="{AppThemeBinding Light={StaticResource OverlayLight}, Dark={StaticResource OverlayDark}}">
             <VerticalStackLayout VerticalOptions="Center" HorizontalOptions="Center" Spacing="16">
                 <ActivityIndicator IsRunning="True"

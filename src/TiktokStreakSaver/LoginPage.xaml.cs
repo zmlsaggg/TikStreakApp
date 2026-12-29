@@ -41,11 +41,18 @@ public partial class LoginPage : ContentPage
     {
         LoadingOverlay.IsVisible = true;
 
-        var desktopUa = AppConstants.DesktopChromeUserAgent;
+#if ANDROID
+        // Use a real mobile UA: TikTok's mobile login flow can hide controls or break
+        // redirects when the embedded WebView pretends to be desktop Chrome.
+        var loginUa = TikTokWebViewHelper.GetDefaultUserAgent();
+#elif IOS
+        var loginUa = AppConstants.DesktopChromeUserAgent;
+#else
+        var loginUa = AppConstants.DesktopChromeUserAgent;
+#endif
 #if ANDROID || IOS
-        _sessionService.SetLoginUserAgent(desktopUa);
-
-        if (TikTokWebViewHelper.TryConfigureWebView(TikTokWebView, desktopUa))
+        _sessionService.SetLoginUserAgent(loginUa);
+        if (TikTokWebViewHelper.TryConfigureWebView(TikTokWebView, loginUa))
         {
             TikTokWebView.Source = TikTokWebViewHelper.LoginUrl;
             return;
@@ -54,7 +61,7 @@ public partial class LoginPage : ContentPage
         _webViewHandlerChanged = (_, _) =>
         {
             if (_webViewTornDown ||
-                !TikTokWebViewHelper.TryConfigureWebView(TikTokWebView, desktopUa))
+                !TikTokWebViewHelper.TryConfigureWebView(TikTokWebView, loginUa))
                 return;
 
             TikTokWebView.HandlerChanged -= _webViewHandlerChanged;
@@ -67,29 +74,83 @@ public partial class LoginPage : ContentPage
 #endif
     }
 
-    private void OnWebViewNavigating(object? sender, WebNavigatingEventArgs e)
+    private async void OnWebViewNavigating(object? sender, WebNavigatingEventArgs e)
     {
-        // http(s) navigations are real pages. Custom schemes (snssdk://, intent://)
-        // crash or white-screen the Android WebView with ERR_UNKNOWN_URL_SCHEME.
-        if (e.Url != null && e.Url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        if (Uri.TryCreate(e.Url, UriKind.Absolute, out var uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
             return;
 
+        // Route app/deep links outside WebView instead of leaving it on ERR_UNKNOWN_URL_SCHEME.
         e.Cancel = true;
+        if (string.IsNullOrWhiteSpace(e.Url))
+            return;
+
+#if ANDROID
+        if (e.Url.StartsWith("intent://", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var intent = Android.Content.Intent.ParseUri(e.Url, Android.Content.Intent.UriIntentScheme);
+                intent.AddFlags(Android.Content.ActivityFlags.NewTask);
+                Android.App.Application.Context.StartActivity(intent);
+                return;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not open TikTok intent: {ex.Message}");
+                var fallback = GetIntentFallbackUrl(e.Url);
+                if (fallback != null)
+                {
+                    TikTokWebView.Source = fallback;
+                    return;
+                }
+            }
+        }
+        else if (e.Url.StartsWith("snssdk", StringComparison.OrdinalIgnoreCase) ||
+                 e.Url.StartsWith("tiktok", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                await Launcher.Default.OpenAsync(new Uri(e.Url));
+                return;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"Could not open TikTok app link: {ex.Message}");
+            }
+        }
+#endif
 
         const string key = "params_url=";
-        var idx = e.Url?.IndexOf(key, StringComparison.Ordinal) ?? -1;
-        if (idx < 0 || e.Url == null)
-            return;
-
-        var rest = e.Url.Substring(idx + key.Length);
-        var amp = rest.IndexOf('&');
-        if (amp > 0)
-            rest = rest.Substring(0, amp);
-
-        var decoded = Uri.UnescapeDataString(rest);
-        if (decoded.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            TikTokWebView.Source = decoded;
+        var idx = e.Url.IndexOf(key, StringComparison.OrdinalIgnoreCase);
+        if (idx >= 0)
+        {
+            var rest = e.Url.Substring(idx + key.Length);
+            var amp = rest.IndexOf('&');
+            if (amp >= 0) rest = rest.Substring(0, amp);
+            var decoded = Uri.UnescapeDataString(rest);
+            if (Uri.TryCreate(decoded, UriKind.Absolute, out var destination) &&
+                (destination.Scheme == Uri.UriSchemeHttp || destination.Scheme == Uri.UriSchemeHttps))
+                TikTokWebView.Source = destination.AbsoluteUri;
+        }
     }
+
+#if ANDROID
+    private static string? GetIntentFallbackUrl(string intentUrl)
+    {
+        const string key = "S.browser_fallback_url=";
+        var start = intentUrl.IndexOf(key, StringComparison.Ordinal);
+        if (start < 0) return null;
+        start += key.Length;
+        var end = intentUrl.IndexOf(';', start);
+        var value = end < 0 ? intentUrl[start..] : intentUrl[start..end];
+        var decoded = Uri.UnescapeDataString(value);
+        return Uri.TryCreate(decoded, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri.AbsoluteUri
+            : null;
+    }
+#endif
 
     private async Task TryCompleteExistingSessionAsync()
     {
